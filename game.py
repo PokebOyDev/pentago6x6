@@ -21,9 +21,11 @@ class Game:
 
     def __init__(self):
         # Board constants
-        self.SIZE = 12  # full board edge length
+        self.SIZE = 18  # full board edge length
         self.QUADRANT = 6  # each quadrant edge length
         self.WIN = 6  # number in a row needed to win
+        self.history = [        ]
+        self.graded_history = [ ]
 
         # (row_offset, col_offset) for each of the four quadrants
         self.QUADRANTS = [
