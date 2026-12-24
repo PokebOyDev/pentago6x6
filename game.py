@@ -16,6 +16,7 @@ Rules
 """
 
 import random
+import copy
 class Game:
     """A single random-play Pentago game."""
 
@@ -34,8 +35,8 @@ class Game:
         self.SIZE = 6  # full board edge length
         self.QUADRANT = 3  # each quadrant edge length
         self.WIN = 5  # number in a row needed to win (standard Pentago)
-        self.history = [        ]
-        self.graded_history = [ ]
+        self.history = []
+        self.graded_history = []
 
         # (row_offset, col_offset) for each of the four quadrants
         self.QUADRANTS = [
@@ -55,6 +56,9 @@ class Game:
         self.winner = None
         self.finished = False
         self.turn = self.AGENT  # agent moves first
+
+        # Save initial board state
+        self.history.append(copy.deepcopy(self.board))
 
     def rotate_quadrant_clockwise(self, board, q):
         """סיבוב הרבע ״q״ ב-90 מעלות ימינה.
@@ -155,17 +159,14 @@ class Game:
         החזרות:
             bool: True אם player יש לו חמש כדורים ברצף בשורה, עמודה או דיאגנואל
         """
-        # Check rows
         for r in range(self.SIZE):
             for c in range(self.SIZE - self.WIN + 1):
                 if all(board[r][c + i] == player for i in range(self.WIN)):
                     return True
-        # Check columns
         for c in range(self.SIZE):
             for r in range(self.SIZE - self.WIN + 1):
                 if all(board[r + i][c] == player for i in range(self.WIN)):
                     return True
-        # Check diagonals
         for r in range(self.SIZE - self.WIN + 1):
             for c in range(self.SIZE - self.WIN + 1):
                 if all(board[r + i][c + i] == player for i in range(self.WIN)):
@@ -174,6 +175,44 @@ class Game:
                        for i in range(self.WIN)):
                     return True
         return False
+
+    def get_winning_move(self, player):
+        """מוצא מהלך מנצח לשחקן, אם קיים."""
+        for r, c in self.available:
+            self.board[r][c] = player
+            # After placement, we need to check if any rotation creates a win
+            for q in range(4):
+                # Check CW
+                temp_board = copy.deepcopy(self.board)
+                self.rotate_quadrant_clockwise(temp_board, q)
+                if self.check_win(temp_board, player):
+                    self.board[r][c] = self.EMPTY
+                    return (r, c, q, 'cw')
+                # Check CCW
+                temp_board = copy.deepcopy(self.board)
+                self.rotate_quadrant_counter_clockwise(temp_board, q)
+                if self.check_win(temp_board, player):
+                    self.board[r][c] = self.EMPTY
+                    return (r, c, q, 'ccw')
+            self.board[r][c] = self.EMPTY
+        return None
+
+    def get_blocking_move(self, player):
+        """מוצא מהלך לחסימת ניצחון של היריב, אם קיים."""
+        opponent = -player
+        return self.get_winning_move(opponent)
+
+    def grade_history(self):
+        """מדרג את היסטוריית המשחק לפי התוצאה הסופית."""
+        if self.winner is None:
+            grade = 0.1 # תיקו
+        else:
+            grade = 1 if self.winner == self.AGENT else -1
+
+        for board_state in reversed(self.history):
+            self.graded_history.append((copy.deepcopy(board_state), grade))
+            grade *= 0.9  # גורם דעיכה (Gamma)
+
 
     def _apply_rotation_coords(self, row, col, q, direction):
         """מחשב מיקום חדש של תא לאחר סיבוב הרבע.
@@ -219,13 +258,15 @@ class Game:
         self.winner = None
         self.finished = False
         self.turn = self.AGENT
-        self.history = []
+        self.history = [copy.deepcopy(self.board)]
         self.graded_history = []
+        self.move_history = []
 
     def random_move(self, player):
         """בוצע תנועה א aleatorית לשחקן.
 
         בוחר תא ריק אקראית, מניח בו כדור, ומסתיר אחד מהרבעים באקראי.
+        שומר את מצב הלוח אחרי כל שלב (הנחה + סיבוב) ב-self.history.
 
         איברים:
             player: 1 (X) או -1 (O) - השחקן הבוצע את התנועה
@@ -243,7 +284,10 @@ class Game:
         self.board[placed_row][placed_col] = player
         self.available.remove((placed_row, placed_col))
 
-        # Record the move in history
+        # Save board state after placing marble
+        self.history.append(copy.deepcopy(self.board))
+
+        # Record the move in history (for move tracking)
         move_record = {
             'placed_pos': (placed_row, placed_col),
             'player': player
@@ -266,7 +310,14 @@ class Game:
         end_pos = self._apply_rotation_coords(placed_row, placed_col, q, direction)
 
         move_record['end_pos'] = end_pos
-        self.history.append(move_record)
+
+        # Save move record separately from board states
+        if not hasattr(self, 'move_history'):
+            self.move_history = []
+        self.move_history.append(move_record)
+
+        # Save board state after rotation
+        self.history.append(copy.deepcopy(self.board))
 
         # Check for a win - only check lines through the marble's final position
         if self.check_win_at_position(self.board, end_pos[0], end_pos[1], player):
@@ -275,6 +326,9 @@ class Game:
         elif not self.available:
             self.winner = None  # draw
             self.finished = True
+
+        if self.finished:
+            self.grade_history()
 
         # Switch turns.
         self.turn = -player
@@ -294,3 +348,15 @@ class Game:
         while not self.finished:
             self.random_move(self.turn)
         return self.winner
+
+
+if __name__ == "__main__":
+    game = Game()
+    wins = {game.AGENT: 0, game.PLAYER: 0, None: 0}
+    for _ in range(10):
+        game = Game()
+        result = game.play()
+        wins[result] += 1
+    print(f"Agent wins: {wins[game.AGENT]}")
+    print(f"Player wins: {wins[game.PLAYER]}")
+    print(f"Draws:      {wins[None]}")
